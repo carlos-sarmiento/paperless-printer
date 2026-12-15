@@ -1,0 +1,106 @@
+#!/bin/bash
+# CUPS backend: publish the job's PDF into OUTPUT_DIR.
+#
+# cups-filters has already converted the document (PDF, PostScript, AirPrint URF, PWG raster,
+# images, text) to PDF; the queue's PPD sends that PDF here unchanged. Like every process in
+# this container, the backend runs as the container's non-root uid:gid, so the PDF is owned by
+# that uid:gid without any chown.
+#
+# The PDF is written under a hidden temporary name inside OUTPUT_DIR and then renamed into
+# place: rename(2) is atomic within one directory, so a watcher such as paperless-ngx only ever
+# sees complete files. The final name never replaces an existing file.
+#
+# Arguments (CUPS backend API): job-id user title copies options [file]
+# Exit codes: 0 ok, 5 cancel the job (bad document), 6 retry the job later (output problem).
+set -uo pipefail
+
+readonly CUPS_BACKEND_OK=0 CUPS_BACKEND_CANCEL=5 CUPS_BACKEND_RETRY=6
+# The healthcheck reports the queue as unhealthy while this file exists (and is old enough).
+readonly STUCK=/run/vprint/backend.stuck
+readonly DOC_EXTENSIONS='pdf|ps|txt|text|md|rtf|csv|tsv|html?|xml|json|eml|msg|docx?|dotx?|xlsx?|pptx?|odt|ods|odp|odg|pages|numbers|key|png|jpe?g|gif|bmp|tiff?|heic|heif|webp|svg|urf|pwg'
+
+if (($# == 0)); then
+  # Device discovery (lpinfo -v): this backend is configured explicitly, so advertise nothing.
+  exit 0
+fi
+if (($# < 5 || $# > 6)); then
+  echo "ERROR: usage: vprint job-id user title copies options [file]" >&2
+  exit "$CUPS_BACKEND_CANCEL"
+fi
+
+job_id=$1 title=$3
+# shellcheck source=/dev/null
+. /run/vprint/env || { echo "ERROR: /run/vprint/env is missing" >&2; exit "$CUPS_BACKEND_RETRY"; }
+
+# sanitize TITLE -> a safe single path component: no slashes, control characters or leading
+# dots; a known document extension (".txt", ".docx") is dropped; at most 100 bytes.
+sanitize() {
+  local s=$1 LC_ALL=C.UTF-8 # so [[:cntrl:]] also covers C1 controls (U+0080-U+009F)
+  s=${s//[[:cntrl:]]/ }
+  s=${s//[\/\\:*?\"<>|]/_}
+  s=$(sed -E 's/[[:space:]]+/ /g; s/^[ .]+//; s/[ .]+$//' <<<"$s")
+  # Apps often send the document's file name as the title; drop known document extensions
+  # only, so titles like "example.com" or "No.A12" survive.
+  shopt -s nocasematch
+  [[ $s =~ ^(.+)\.($DOC_EXTENSIONS)$ ]] && s=${BASH_REMATCH[1]}
+  shopt -u nocasematch
+  # Truncate by bytes, then drop any multi-byte character cut in half.
+  s=$(printf '%s' "$s" | head -c 100 | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null)
+  s=$(sed -E 's/[ .]+$//' <<<"$s")
+  printf '%s' "${s:-untitled}"
+}
+
+stuck() {
+  # Keep the first time the problem was seen (mtime), refresh the reason.
+  if [[ -e $STUCK ]]; then printf '%s\n' "$1" >"$STUCK.new" && touch -r "$STUCK" "$STUCK.new" && mv -f "$STUCK.new" "$STUCK"
+  else printf '%s\n' "$1" >"$STUCK"; fi
+  echo "ERROR: $1 (job $job_id will be retried)" >&2
+}
+
+case $OUTPUT_LABEL in
+  0) name=$(sanitize "$title") ;;
+  1) name="job_${job_id}-$(sanitize "$title")" ;;
+  *) name="$(sanitize "$title")-job_${job_id}" ;;
+esac
+
+# Hidden and without a .pdf extension, so consumers ignore it until it is renamed.
+tmp="$OUTPUT_DIR/.vprint-${job_id}-$$.partial"
+trap 'rm -f -- "$tmp"' EXIT
+umask "$UMASK"
+if (($# == 6)); then
+  cp -- "$6" "$tmp" 2>/dev/null
+else
+  cat >"$tmp" 2>/dev/null
+fi || {
+  stuck "cannot write to $OUTPUT_DIR (read-only, full, or not writable by uid $(id -u))"
+  exit "$CUPS_BACKEND_RETRY"
+}
+
+# A filter that crashed half-way leaves a truncated or empty file: never publish that.
+if ! details=$(pdfinfo -- "$tmp" 2>&1 >/dev/null) || [[ ! -s $tmp ]]; then
+  echo "ERROR: job $job_id did not convert to a valid PDF; no file was saved: ${details:-empty output}" >&2
+  exit "$CUPS_BACKEND_CANCEL"
+fi
+sync -- "$tmp" 2>/dev/null || true
+
+# NAME.pdf, then NAME-1.pdf ... NAME-99.pdf, then a time-and-random suffix. --update=none-fail
+# makes the rename fail instead of replacing a file that already has the name.
+target="$OUTPUT_DIR/$name.pdf"
+n=0
+until err=$(mv -T --update=none-fail -- "$tmp" "$target" 2>&1); do
+  if [[ ! -e $target && ! -L $target ]]; then
+    stuck "cannot publish into $OUTPUT_DIR: $err"
+    exit "$CUPS_BACKEND_RETRY"
+  fi
+  n=$((n + 1))
+  if ((n < 100)); then
+    target="$OUTPUT_DIR/$name-$n.pdf"
+  else
+    target="$OUTPUT_DIR/$name-$(date +%Y%m%d-%H%M%S)-$RANDOM.pdf"
+  fi
+done
+trap - EXIT
+rm -f -- "$STUCK"
+echo "INFO: saved ${target##*/}" >&2
+printf 'vprint: job %s saved as %s\n' "$job_id" "${target##*/}" >/proc/1/fd/2 2>/dev/null || true
+exit "$CUPS_BACKEND_OK"

@@ -10,22 +10,21 @@
     <!-- Kept small: a legacy unicast mDNS answer (PTR, TXT, SRV and A together) must fit in 512
          bytes, or Avahi drops records ("not fitting in legacy unicast packet"). Keys whose
          Bonjour Printing default already says "no" (Bind, Collate, Copies, Punch, Scan, Sort,
-         Staple) are left out. -->
+         Staple) are left out. URF matches the queue's urf-supported attribute. -->
     <txt-record>txtvers=1</txt-record>
     <txt-record>qtotal=1</txt-record>
     <txt-record>rp=printers/${PRINTER_ID}</txt-record>
     <txt-record>ty=${PRINTER_NAME_XML}</txt-record>
-    <txt-record>product=(CUPS-PDF)</txt-record>
+    <txt-record>product=(Paperless Printer)</txt-record>
     <txt-record>note=${PRINTER_LOCATION_XML}</txt-record>
-    <txt-record>UUID=${PRINTER_UUID}</txt-record>${VPRINT_ADMINURL_RECORD}
+    <txt-record>UUID=${PRINTER_UUID}</txt-record>
     <txt-record>TLS=1.2</txt-record>
-    <txt-record>pdl=application/pdf,application/postscript,image/urf,image/jpeg,image/png</txt-record>
-    <txt-record>URF=W8,SRGB24,CP255,RS600,DM1</txt-record>
+    <txt-record>pdl=application/pdf,application/postscript,image/urf,image/pwg-raster,image/jpeg,image/png</txt-record>
+    <txt-record>URF=V1.4,W8,SRGB24,CP1,RS300</txt-record>
     <txt-record>Color=T</txt-record>
     <txt-record>Duplex=F</txt-record>
     <txt-record>PaperCustom=F</txt-record>
     <txt-record>PaperMax=legal-A4</txt-record>
-    <!-- Same value cupsd computes for this queue (printers.conf "Type 8400972"); includes the colour bit (0x8). -->
     <txt-record>printer-type=0x80304C</txt-record>
   </service>
 </service-group>

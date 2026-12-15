@@ -6,9 +6,30 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
-### Changed
-- Paperless Printer is now listed in Unraid Community Applications. The README's Unraid section
-  installs it from the **Apps** tab; the `wget` template install is kept as a fallback.
+### Changed (hardened fork)
+- **Breaking:** the image runs as a non-root uid:gid (`--user`, default `1003:1003`) with no
+  capabilities, `no-new-privileges` and a read-only root filesystem. It refuses uid 0 and gid 0.
+- **Breaking:** cups-pdf is replaced by the `vprint` CUPS backend: cups-filters converts each
+  document to PDF, the backend validates it with `pdfinfo` and renames it atomically into
+  `OUTPUT_DIR`. `vprint-mover`, `vprint-gs`, `vprint-postprocess` and the staging directory are
+  gone. Delivery problems are retried by CUPS every 30 seconds instead of by the mover.
+- **Breaking:** all administration is removed: no web interface, no `/admin` paths (denied
+  even locally; upstream served `/admin/conf/cupsd.conf` to allowed clients when the web
+  interface was off), no admin account. `CUPS_ADMIN_USER`, `CUPS_ADMIN_PASSWORD(_FILE)`,
+  `CUPS_WEB_INTERFACE` and `ADVERTISED_HOST` no longer exist.
+- **Breaking:** `PUID`/`PGID` are gone; PDFs belong to the container's uid:gid.
+  `AVAHI_IPV6` is replaced by `IPV6` (default `no`: cupsd listens on IPv4 only and Avahi
+  publishes no IPv6 records).
+- Defaults: queue and name `Paperless`, `PAPER_SIZE=Letter`, `CUPS_ALLOW_FROM=@LOCAL`.
+- The output directory must exist and be writable at start, and port 631 must be bindable
+  without privileges; the container stops with a clear message otherwise.
+- **Breaking:** the default compose file and the paperless example use macvlan (own LAN IP) instead
+  of host networking, so they need no capabilities and no host change. Host networking needs
+  `net.ipv4.ip_unprivileged_port_start <= 631` on the host.
+- The Bonjour TXT record advertises `image/pwg-raster` and the URF capabilities the queue
+  really has.
+- Removed the Unraid template and the upstream GitHub workflows; CI publishes
+  `ghcr.io/carlos-sarmiento/paperless-printer`.
 
 ## [2.3.0] – 2026-11-26
 

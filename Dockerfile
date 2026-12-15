@@ -1,27 +1,38 @@
 # syntax=docker/dockerfile:1
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# Hardened fork of jak/paperless-printer: runs as any non-root uid:gid with no Linux
+# capabilities, a read-only root filesystem and no-new-privileges. Nothing in the container
+# ever runs as root.
+FROM debian:trixie-slim
 
 ARG VERSION=dev
 ARG REVISION=unknown
 
 LABEL org.opencontainers.image.title="paperless-printer" \
-      org.opencontainers.image.description="Print to PDF from any device: a network (AirPrint/IPP) printer that saves every job as a PDF, e.g. into a paperless-ngx consume directory" \
-      org.opencontainers.image.source="https://github.com/jak/paperless-printer" \
+      org.opencontainers.image.description="Non-root AirPrint/IPP network printer that saves every job as a PDF, e.g. into a paperless-ngx consume directory" \
+      org.opencontainers.image.source="https://github.com/carlos-sarmiento/paperless-printer" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-# The base is pinned by digest for a reproducible starting point; `upgrade` applies current
-# Debian security updates on every build (incl. the weekly release rebuild). Package versions
-# are deliberately unpinned (DL3008) so security updates are picked up.
+# cups-filters converts every client format (PDF, PostScript, AirPrint URF, IPP Everywhere PWG
+# raster, JPEG/PNG, text) to PDF, and the vprint backend publishes that PDF. There is no
+# cups-pdf: it must run as root to switch to the job's user, and this image never has root.
+# `upgrade` applies current Debian security updates on every build. Package versions are
+# deliberately unpinned (DL3008) so security updates are picked up.
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get -y upgrade \
  && apt-get install -y --no-install-recommends \
       avahi-daemon \
       cups \
+      cups-client \
+      cups-core-drivers \
+      cups-daemon \
+      cups-filters \
+      cups-ipp-utils \
       gettext-base \
-      printer-driver-cups-pdf \
+      ghostscript \
+      poppler-utils \
       tini \
       tzdata \
  && rm -rf /var/lib/apt/lists/* \
@@ -31,59 +42,54 @@ RUN apt-get update \
  # Avahi: no D-Bus in the container; publish only our static service file.
  && sed -i 's/^#\?enable-dbus=.*/enable-dbus=no/' /etc/avahi/avahi-daemon.conf \
  && rm -f /etc/avahi/services/*.service \
- # CUPS: all logs to the container's stderr so they show up in `docker logs`.
- && sed -i -E 's#^(AccessLog|ErrorLog|PageLog) .*#\1 stderr#' /etc/cups/cups-files.conf \
- # CacheDir holds job.cache (the next job number), so it lives with the spool: job numbers
- # then never restart while /var/spool is kept, even if old job history is purged.
- && echo 'CacheDir /var/spool/cups-cache' >>/etc/cups/cups-files.conf \
- # CUPS's self-signed certificate lives with the spool (a volume in the compose examples),
- # so it survives restarts and clients don't see a new certificate each time.
- && echo 'ServerKeychain /var/spool/cups-tls' >>/etc/cups/cups-files.conf \
- # Account used by cups-pdf for anonymous jobs. Output ownership comes from PUID/PGID.
- && groupadd --gid 1000 vprint \
- && useradd --uid 1000 --gid vprint --no-create-home --home-dir /nonexistent \
-      --shell /usr/sbin/nologin vprint \
- # Runtime-written state lives under /run so the root filesystem can be read-only:
- # keep pristine copies in /usr/local/share/vprint/dist and symlink /etc to /run/vprint.
+ # Everything written at runtime lives under /run, so the root filesystem can be read-only:
+ # pristine copies stay in /usr/local/share/vprint/dist and /etc points into /run/vprint.
+ # passwd and group are generated at start so the avahi account maps to the running uid
+ # (avahi-daemon insists that its runtime directory belongs to "avahi").
  && dist=/usr/local/share/vprint/dist \
- && mkdir -p "$dist/accounts/etc" \
- && mv /etc/cups /etc/avahi "$dist/" \
+ && mkdir -p "$dist" \
+ && mv /etc/cups /etc/avahi /etc/passwd /etc/group "$dist/" \
  && ln -s /run/vprint/etc/cups /etc/cups \
  && ln -s /run/vprint/etc/avahi /etc/avahi \
- && rm -f /etc/papersize && ln -s /run/vprint/etc/papersize /etc/papersize \
- && cp /etc/login.defs "$dist/accounts/etc/" \
- && for f in passwd group shadow gshadow; do \
-      mv "/etc/$f" "$dist/accounts/etc/$f" && ln -s "/run/vprint/accounts/etc/$f" "/etc/$f"; \
-    done \
- && rm -f /etc/passwd- /etc/group- /etc/shadow- /etc/gshadow-
+ && ln -s /run/vprint/passwd /etc/passwd \
+ && ln -s /run/vprint/group /etc/group \
+ && rm -f /etc/passwd- /etc/group- /etc/shadow- /etc/gshadow- /etc/papersize \
+ && ln -s /run/vprint/etc/papersize /etc/papersize \
+ # Writable by any uid. A read-only deployment mounts tmpfs on these, and Docker gives a tmpfs
+ # the mode of the directory it covers.
+ && rm -rf /var/spool/cups \
+ && chmod 1777 /run /var/spool /tmp \
+ && chmod -R a+rX "$dist"
 
 COPY --chmod=0755 rootfs/usr/local/bin/ /usr/local/bin/
+COPY --chmod=0755 rootfs/usr/lib/cups/backend/vprint /usr/lib/cups/backend/vprint
 COPY rootfs/etc/vprint/ /etc/vprint/
+# Build-context files may carry the builder's umask (e.g. 0600); any uid must read them.
+RUN chmod -R a+rX /etc/vprint
 
-ENV PRINTER_ID=Paperless_Printer \
-    PRINTER_NAME="Paperless Printer" \
+ENV PRINTER_ID=Paperless \
+    PRINTER_NAME=Paperless \
     PRINTER_LOCATION="" \
     PRINTER_UUID="" \
-    PAPER_SIZE=A4 \
+    PAPER_SIZE=Letter \
     TZ=UTC \
     OUTPUT_DIR=/mnt/output \
     OUTPUT_LABEL=2 \
-    PUID=1000 \
-    PGID=1000 \
     UMASK=0022 \
-    CUPS_ADMIN_USER=admin \
     CUPS_LOG_LEVEL=warn \
-    CUPS_ALLOW_FROM=all \
+    CUPS_ALLOW_FROM=@LOCAL \
     CUPS_SERVER_ALIAS="*" \
-    CUPS_WEB_INTERFACE=yes \
     AVAHI_ENABLED=yes \
-    AVAHI_IPV6=yes \
-    ADVERTISED_HOST=""
+    IPV6=no
 
-# No VOLUME: OUTPUT_DIR is configurable, so mount it explicitly (a warning is logged if not).
+# No VOLUME: OUTPUT_DIR is configurable, so mount it explicitly.
 EXPOSE 631
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
   CMD ["/usr/local/bin/vprint-healthcheck"]
+
+# Only a default (never uid 1000): run it as the uid:gid that should own the PDFs, e.g. the
+# consumer's, so it can delete consumed files.
+USER 1003:1003
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/vprint-entrypoint"]

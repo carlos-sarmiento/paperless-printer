@@ -89,6 +89,8 @@
 *OpenUI *ColorModel/Color Mode: PickOne
 *OrderDependency: 10 AnySetup *ColorModel
 *DefaultColorModel: RGB
-*ColorModel RGB/Color: ""
-*ColorModel Gray/Grayscale: ""
+*% If a job ever does go through Ghostscript rasterization (gstoraster), render 24-bit RGB
+*% (or 8-bit grey), never the 1-bit black-and-white that CUPS uses when a PPD says nothing.
+*ColorModel RGB/Color: "<</cupsColorSpace 1/cupsBitsPerColor 8/cupsColorOrder 0>>setpagedevice"
+*ColorModel Gray/Grayscale: "<</cupsColorSpace 18/cupsBitsPerColor 8/cupsColorOrder 0>>setpagedevice"
 *CloseUI: *ColorModel

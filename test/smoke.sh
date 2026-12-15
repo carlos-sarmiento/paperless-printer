@@ -155,7 +155,9 @@ set -euo pipefail
 cd /tmp
 uri=$1
 # A red and a blue square: the colour check below needs real colour in every output.
-printf '%%!PS\n1 0 0 setrgbcolor 72 72 200 200 rectfill 0 0 1 setrgbcolor 300 300 200 200 rectfill showpage\n' >c.ps
+# The PostScript also carries text, so the checks can tell vector output (a font, no image)
+# from a rasterized page.
+printf '%%!PS-Adobe-3.0\n%%%%Pages: 1\n%%%%EndComments\n%%%%Page: 1 1\n/Helvetica findfont 24 scalefont setfont 0 0 0 setrgbcolor 72 700 moveto (Vector text survives) show 1 0 0 setrgbcolor 72 72 200 200 rectfill 0 0 1 setrgbcolor 300 300 200 200 rectfill showpage\n%%%%EOF\n' >c.ps
 gs() { command gs -q -dSAFER -dBATCH -dNOPAUSE "$@" c.ps; }
 gs -sDEVICE=pdfwrite -sOutputFile=c.pdf
 gs -sDEVICE=urfrgb -r300 -sPAPERSIZE=letter -sOutputFile=c.urf
@@ -179,6 +181,7 @@ while read -r file format title; do
 done <<'J'
 c.pdf application/pdf Colour PDF
 c.ps application/postscript Colour PS
+c.ps application/vnd.cups-postscript Colour macOS PS
 c.urf image/urf AirPrint URF
 c.pwg image/pwg-raster IPP Everywhere
 c.jpg image/jpeg Photo.jpg
@@ -188,19 +191,39 @@ CLIENT
 
 outputs() { on_output find /o -maxdepth 1 -type f -name '*.pdf' -printf '%f\n' | sort; }
 for _ in $(seq 1 60); do
-  [[ $(outputs | wc -l) -ge 6 ]] && break
+  [[ $(outputs | wc -l) -ge 7 ]] && break
   sleep 1
 done
 files=()
 while IFS= read -r f; do files+=("$f"); done < <(outputs)
 printf '  files: %s\n' "${files[@]:-<none>}"
-check "six PDFs were produced" test "${#files[@]}" -eq 6
+check "seven PDFs were produced" test "${#files[@]}" -eq 7
 sh_check "filenames use the job title + job id" "printf '%s\n' \"\$@\" | grep -qx 'AirPrint URF-job_[0-9]*.pdf'" _ "${files[@]}"
 sh_check "a document extension in the title is dropped" "printf '%s\n' \"\$@\" | grep -qx 'Photo-job_[0-9]*.pdf'" _ "${files[@]}"
 sh_check "titles with commas and quotes are kept readable" "printf '%s\n' \"\$@\" | grep -qx 'Invoice, March _2024_-job_[0-9]*.pdf'" _ "${files[@]}"
 check "every output is a valid one-page US Letter PDF" on_output bash -c \
   'for f in /o/*.pdf; do i=$(pdfinfo "$f") || exit 1; grep -q "^Pages: *1$" <<<"$i" && grep -q "612 x 792" <<<"$i" || exit 1; done'
-check "colour survives every colour format (PDF, PS, URF, PWG, JPEG)" on_output bash -c \
+# macOS sends PostScript already processed by its own CUPS (application/vnd.cups-postscript);
+# stock cups-filters only had a rasterizing 1-bit route for it.
+check "PDF and PostScript (incl. macOS) stay vector: text, fonts, no images" on_output bash -c \
+  'for f in /o/Colour*.pdf; do
+     [[ -z $(pdfimages -list "$f" | tail -n +3) ]] || exit 1
+     [[ -n $(pdffonts "$f" | tail -n +3) ]] || exit 1
+     pdftotext "$f" - | grep -q "Vector text survives" || exit 1
+   done'
+check "raster formats (URF, PWG) stay 24-bit RGB colour, never 1-bit" on_output bash -c \
+  'for f in /o/AirPrint*.pdf /o/IPP*.pdf; do
+     # columns: page num type width height color comp bpc ...
+     read -r _ _ _ _ _ color comp bpc _ < <(pdfimages -list "$f" | sed -n 3p)
+     [[ $color != gray && $comp == 3 && $bpc == 8 ]] || exit 1
+   done'
+check "if Ghostscript ever rasterizes, it renders 24-bit RGB (PPD colour model)" \
+  docker exec "$SERVER" bash -c \
+  'printf "%%!PS\nshowpage\n" >/tmp/r.ps
+   PPD=/etc/cups/ppd/Paperless.ppd CONTENT_TYPE=application/postscript FINAL_CONTENT_TYPE=application/vnd.cups-raster \
+     /usr/lib/cups/filter/gstoraster 1 u t 1 print-color-mode=color /tmp/r.ps 2>&1 >/dev/null |
+     grep -q "cupsBitsPerColor=8 -dcupsColorOrder=0 -dcupsColorSpace=1 "'
+check "colour survives every colour format (PDF, PS, macOS PS, URF, PWG, JPEG)" on_output bash -c \
   'for f in /o/Colour*.pdf /o/AirPrint*.pdf /o/IPP*.pdf /o/Photo*.pdf; do
      read -r c m y _ < <(gs -q -o - -sDEVICE=inkcov "$f" | head -1)
      awk -v c="$c" -v m="$m" -v y="$y" "BEGIN { exit !(c > 0.01 && m > 0.01 && y > 0.01 && (m - c) > 0.01) }" || exit 1

@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- Printing from a Mac rasterized every page to 1-bit black-and-white at 300 dpi. Colour and
+  selectable text were lost, and a 13-page document took 75 seconds. macOS sends PostScript
+  already processed by its CUPS (`application/vnd.cups-postscript`). cups-filters only converts
+  plain PostScript to PDF; for this type its only route was Ghostscript rasterization, followed by
+  URF and then `rastertopdf`. A new conversion rule (`/usr/share/cups/mime/vprint.convs`) sends
+  it through `gstopdf` (Ghostscript `pdfwrite`) instead. The result is a vector colour PDF, and
+  the 13-page job takes under a second.
+- The PPD's colour modes now set 24-bit RGB / 8-bit grey. If a job is ever rasterized by
+  Ghostscript, it can no longer fall back to CUPS's 1-bit default.
+
 ### Changed (hardened fork)
 - **Breaking:** the image runs as a non-root uid:gid (`--user`, default `1003:1003`) with no
   capabilities, `no-new-privileges` and a read-only root filesystem. It refuses uid 0 and gid 0.

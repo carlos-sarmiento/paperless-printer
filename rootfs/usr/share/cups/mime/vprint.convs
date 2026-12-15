@@ -1,0 +1,12 @@
+# Paperless Printer: keep PostScript as vector colour PDF.
+#
+# macOS (and other CUPS clients) send PostScript that the client's CUPS has already run through
+# pstops, typed application/vnd.cups-postscript. cups-filters only converts plain
+# application/postscript to PDF (gstopdf); for the CUPS-processed type its only route is
+# gstoraster -> cups raster -> URF -> rastertopdf, and with this PPD gstoraster renders 1-bit
+# monochrome at 300 dpi: colour and text are lost and big jobs take minutes.
+#
+# gstopdf is Ghostscript's pdfwrite device, so this yields a vector colour PDF; pdftopdf then
+# applies page size, scaling and page selection as for any PDF.
+application/vnd.cups-postscript		application/pdf	0	gstopdf
+application/vnd.adobe-reader-postscript	application/pdf	0	gstopdf

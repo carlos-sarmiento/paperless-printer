@@ -64,8 +64,9 @@ RUN apt-get update \
 COPY --chmod=0755 rootfs/usr/local/bin/ /usr/local/bin/
 COPY --chmod=0755 rootfs/usr/lib/cups/backend/vprint /usr/lib/cups/backend/vprint
 COPY rootfs/etc/vprint/ /etc/vprint/
+COPY rootfs/usr/share/cups/mime/vprint.convs /usr/share/cups/mime/vprint.convs
 # Build-context files may carry the builder's umask (e.g. 0600); any uid must read them.
-RUN chmod -R a+rX /etc/vprint
+RUN chmod -R a+rX /etc/vprint /usr/share/cups/mime/vprint.convs
 
 ENV PRINTER_ID=Paperless \
     PRINTER_NAME=Paperless \

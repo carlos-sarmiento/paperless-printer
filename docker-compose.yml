@@ -28,7 +28,7 @@ services:
       PRINTER_NAME: Paperless
       PRINTER_LOCATION: Office
       PAPER_SIZE: Letter              # or A4
-      TZ: America/Chicago
+      TZ: UTC                         # e.g. Europe/Berlin
       # Printing is anonymous: only these networks may print (space-separated CIDRs).
       CUPS_ALLOW_FROM: "192.168.0.0/24"
       # A fixed UUID keeps clients recognising the printer across re-creates (tmpfs spool).

@@ -15,6 +15,13 @@ This is a fork of [jak/paperless-printer](https://github.com/jak/paperless-print
 
 ## Quick start
 
+You need Docker with the Compose plugin on Linux.
+
+```sh
+git clone https://github.com/carlos-sarmiento/paperless-printer.git
+cd paperless-printer
+```
+
 Edit the network settings at the top of [`docker-compose.yml`](docker-compose.yml) (LAN
 interface, subnet, a free IP, and the networks allowed to print), then:
 
@@ -22,6 +29,28 @@ interface, subnet, a free IP, and the networks allowed to print), then:
 mkdir output && sudo chown 1003:1003 output
 docker compose up -d
 ```
+
+To build the image from this checkout instead of pulling it, uncomment `build: .` in
+`docker-compose.yml` and run `docker compose up -d --build`.
+
+To try it without changing any network settings (no AirPrint discovery; add the printer by
+URL), use a bridge network with a published port:
+
+```sh
+mkdir output && sudo chown 1003:1003 output
+docker run -d --name paperless-printer --user 1003:1003 \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  --read-only --tmpfs /run --tmpfs /tmp --tmpfs /var/spool \
+  -p 631:631 -e CUPS_ALLOW_FROM="@LOCAL 192.168.0.0/16" \
+  -v "$PWD/output:/mnt/output" \
+  ghcr.io/carlos-sarmiento/paperless-printer:latest
+```
+
+Then add `ipp://<docker-host>:631/printers/Paperless` as a printer, or test from the Docker
+host (with the CUPS client tools installed) with `lp -h localhost:631 -d Paperless some.pdf`.
+`@LOCAL` admits connections that reach the container from the Docker bridge (the host itself,
+and LAN clients when Docker's userland proxy hides their address); replace `192.168.0.0/16`
+with your LAN.
 
 Print to **Paperless** from any device on the network. PDFs appear in `./output`, owned by the
 container's uid:gid.
@@ -144,9 +173,27 @@ test/lint.sh     # hadolint, shellcheck, compose and XML validation
 test/smoke.sh    # builds the image and runs the end-to-end suite
 ```
 
-CI runs both on every pull request and on `master`, and publishes
-the image from `master` only after they pass.
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs both on every
+pull request and on `master` (amd64 and arm64), and publishes the image to GHCR from `master`
+only after they pass.
+
+## Credits
+
+This is a fork of [jak/paperless-printer](https://github.com/jak/paperless-printer), which
+grew out of [zix99/virtual-cups-printer](https://github.com/zix99/virtual-cups-printer).
+The project history before the fork is theirs.
+
+The image bundles [CUPS](https://github.com/OpenPrinting/cups),
+[cups-filters](https://github.com/OpenPrinting/cups-filters), Ghostscript, Poppler,
+[Avahi](https://github.com/avahi/avahi) and [tini](https://github.com/krallin/tini) from
+Debian, each under its own licence.
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Report vulnerabilities privately; do not open public issues
+for them.
 
 ## License
 
-MIT, like upstream. See [LICENSE](LICENSE).
+MIT, like upstream (SPDX: `MIT`). See [LICENSE](LICENSE): copyright the virtual-cups-printer
+and paperless-printer contributors, and Carlos G. Sarmiento for the changes in this fork.

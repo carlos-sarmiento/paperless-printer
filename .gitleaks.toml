@@ -1,0 +1,4 @@
+# gitleaks configuration: the default rules, with no allowlist. This repository has no secret
+# test fixtures and no known false positives.
+[extend]
+useDefault = true

@@ -90,7 +90,7 @@ section "start the hardened server"
 docker run -d --name "$SERVER" --network "$NET" "${HARDENED[@]}" \
   -e PRINTER_NAME="Smoke & <Test> Printer" -e PRINTER_LOCATION='Desk "B"' \
   -e CUPS_ALLOW_FROM="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16" -e UMASK=0027 \
-  -e VPRINT_STUCK_SECONDS=2 -e TZ=America/Chicago \
+  -e VPRINT_STUCK_SECONDS=2 -e TZ=UTC \
   -v "$VOL:/mnt/output" "$IMAGE" >/dev/null
 check "container becomes healthy" wait_healthy "$SERVER"
 SERVER_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$SERVER")

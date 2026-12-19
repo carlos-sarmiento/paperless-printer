@@ -238,6 +238,33 @@ printf 'Waiting\n' | client lp -h "$SERVER_IP:631" -d Paperless -t "Delayed" >/d
 sleep 8
 sh_check "healthcheck fails while PDFs can't be delivered" "! docker exec '$SERVER' vprint-healthcheck >/dev/null 2>&1"
 sh_check "the job waits in the queue" "docker exec '$SERVER' lpstat -o | grep -q '^Paperless-'"
+# Job ownership is only the requesting-user-name a client sends, so send the queued job's own
+# owner: under the old @OWNER policy these would have succeeded. A job-scoped read that stays
+# allowed (Get-Job-Attributes) proves the requests themselves are well formed.
+read -r queued_job queued_owner _ < <(docker exec "$SERVER" lpstat -o | head -1)
+job_op() { # job_op OPERATION [EXTRA]: exit 0 only if OPERATION on the queued job succeeds
+  # shellcheck disable=SC2016 # expanded by the client container's shell
+  client bash -c 'cd /tmp && cat >op.test <<T
+{ OPERATION $1
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR naturalLanguage attributes-natural-language en
+  ATTR uri printer-uri ipp://$2:631/printers/Paperless
+  ATTR integer job-id $3
+  ATTR name requesting-user-name $4
+  $5
+  STATUS successful-ok }
+T
+ipptool -q "ipp://$2:631/printers/Paperless" op.test' _ "$1" "$SERVER_IP" "${queued_job##*-}" "$queued_owner" "${2:-}"
+}
+check "the queued job can be inspected (control for the refusals below)" job_op Get-Job-Attributes
+sh_check "its owner can't download the queued document (CUPS-Get-Document)" \
+  "! job_op CUPS-Get-Document 'ATTR integer document-number 1'"
+sh_check "its owner can't hold the queued job" "! job_op Hold-Job"
+sh_check "its owner can't change the queued job's attributes" \
+  "! job_op Set-Job-Attributes 'GROUP job-attributes-tag ATTR name job-name Renamed'"
+sh_check "the refused requests left the job queued and unheld" \
+  "docker exec '$SERVER' lpstat -o | grep -q '^$queued_job ' && ! docker exec '$SERVER' lpstat -l -o | grep -qi held"
 as_root_on_output chmod 0755 /o
 for _ in $(seq 1 60); do grep -q '^Delayed-job_' <<<"$(outputs)" && break; sleep 2; done
 sh_check "the job is delivered once the output is writable again" "on_output ls /o | grep -q '^Delayed-job_'"

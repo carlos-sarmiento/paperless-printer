@@ -23,5 +23,12 @@ list is the access control. Reports about what an allowed client can do beyond p
 document into `OUTPUT_DIR` (reading other jobs, changing configuration, writing outside the
 output directory, escaping the container) are in scope.
 
+Printing is anonymous, so a job's "owner" is only the user name the client sends, and any allowed
+client can claim to own any job. The configuration therefore refuses, for everyone, the
+operations that would let one client read or take over another's job: downloading a queued
+document (`CUPS-Get-Document`), holding, releasing, restarting, moving or editing jobs. An
+allowed client can still cancel a queued job it names; that is a known limit of anonymous
+printing.
+
 Problems in CUPS, cups-filters, Ghostscript or Avahi themselves belong upstream with those
 projects, but tell us if this image's configuration makes them reachable.

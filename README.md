@@ -65,9 +65,13 @@ The printer gets its own LAN address so AirPrint/Bonjour discovery works without
 networking, published ports, capabilities or any host change. The Docker host itself can't
 reach a macvlan container's IP (kernel isolation); every other device can.
 
-Without discovery (a bridge network with `-p 631:631`), add the printer manually as
-`ipp://<host>:631/printers/Paperless` and set `CUPS_ALLOW_FROM` to your LAN: with a published
-port, cupsd sees connections from Docker's gateway unless your Docker keeps client addresses.
+Without discovery (a bridge network with a published port), add the printer manually as
+`ipp://<host>:631/printers/Paperless`. **On a bridge network `CUPS_ALLOW_FROM` does not protect
+you:** Docker's userland proxy makes every connection appear to come from the bridge gateway, so
+any machine that can reach the published port can drop PDFs into the output directory. Publish
+on one LAN address only (`-p 192.168.0.10:631:631`, never a bare `-p 631:631` on a host with
+a public or untrusted interface) and limit who can reach that port with the host firewall. Prefer
+macvlan, where cupsd sees real client addresses and `CUPS_ALLOW_FROM` works.
 
 **Host networking** (`network_mode: host`) also works, but needs one host change: Docker only
 lowers the unprivileged-port floor in a container's own network namespace, so with host

@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security
+- Job ownership is only the `requesting-user-name` a client sends, so any allowed client could
+  claim another person's job. Retrieving, holding, releasing, restarting, moving or editing
+  queued jobs (including `CUPS-Get-Document`) is now refused for everyone. A client can still
+  send its own documents and cancel jobs. The smoke test checks that a client claiming to be a
+  queued job's owner can't download, hold or edit it.
+- A single request may not exceed 256 MiB (`LimitRequestBody`), so one client can't fill the
+  spool.
+- README: on a bridge network with a published port, `CUPS_ALLOW_FROM` sees only Docker's
+  gateway and does not restrict who prints. Publish on one LAN address and firewall it, or use
+  macvlan.
+
 ### Fixed
 - Printing from a Mac rasterized every page to 1-bit black-and-white at 300 dpi. Colour and
   selectable text were lost, and a 13-page document took 75 seconds. macOS sends PostScript
